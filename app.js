@@ -604,8 +604,10 @@
     }
 
     v.append(
-      h('div', { class: 'head-row' }, title, h('div', { class: 'actions' }, ann ? ann.btn : null, h('a', { class: 'btn small', href: '#/new', text: 'New track' }))),
-      ann ? ann.box : null,
+      h('div', { class: 'head-row' }, title, h('div', { class: 'actions' }, ann ? ann.btn : null,
+        h('a', { class: 'btn small plain', href: '#/collections', text: 'Collections' }),
+        h('a', { class: 'btn small', href: '#/new', text: 'New track' }))),
+      ...(ann ? [ann.box] : []),
       stats,
       h('div', { class: 'tools' }, h('div', { class: 'chan', role: 'group', 'aria-label': 'Release channel filter' }, chips), q, vsel, dsel, rsel, sort,
         h('div', { class: 'hide-row' }, hide.btn, undatedLabel)),
@@ -1153,8 +1155,23 @@
     focusHeading(head.querySelector('h2'));
   }
 
+  /* ---------- your collections: the home page links straight here ---------- */
+  function showCollections(token) {
+    const v = S.view;
+    if (!S.me.id) {
+      document.title = 'Your collections · Polytrack Codes';
+      const hd = h('h2', { class: 'page-title', text: 'Your collections' });
+      v.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }), h('div', { class: 'head-row' }, hd),
+        emptyCard('Sign in to keep collections', 'Collections group your own tracks. Sign in with the box at the top of the page, then open Collections again.',
+          h('a', { class: 'btn ghost small', href: '#/', text: 'Back to tracks' })));
+      focusHeading(hd);
+      return;
+    }
+    showUser({ id: S.me.id }, token, true);
+  }
+
   /* ---------- user page: one driver's tracks and collections ---------- */
-  async function showUser(ru, token) {
+  async function showUser(ru, token, onlyCollections) {
     const v = S.view;
     v.append(h('p', { class: 'loading', text: 'Loading page…' }));
     let tracks = [], name = '';
@@ -1174,10 +1191,10 @@
     }
     if (token !== S.nav) return;
     v.textContent = '';
-    buildUserPage(ru.id, name, tracks, token);
+    buildUserPage(ru.id, name, tracks, token, onlyCollections);
   }
 
-  function buildUserPage(userId, name, initialTracks, token) {
+  function buildUserPage(userId, name, initialTracks, token, onlyCollections) {
     const U = { tracks: initialTracks || [], extraTracks: [], myTracks: [], collections: [], members: [],
       collectionsOk: true, editing: null };
     const isMe = () => !!S.me.id && S.me.id === userId;
@@ -1197,7 +1214,10 @@
     const tracksTitle = h('h3', { class: 'section-title' });
     const trackList = h('ul', { class: 'tracks', id: 'u-tracks' });
 
-    root.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }), head, stats, collSection, tracksTitle, trackList);
+    root.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }), head);
+    if (!onlyCollections) root.append(stats);
+    root.append(collSection);
+    if (!onlyCollections) root.append(tracksTitle, trackList);
     S.view.append(root);
     S.user = U;
 
@@ -1205,8 +1225,8 @@
     function renderHead() {
       head.textContent = '';
       const nm = displayName();
-      document.title = nm + ' · Polytrack Codes';
-      const title = h('h2', { class: 'page-title', id: 'u-name', text: nm });
+      document.title = (onlyCollections ? 'Your collections' : nm) + ' · Polytrack Codes';
+      const title = h('h2', { class: 'page-title', id: 'u-name', text: onlyCollections ? 'Your collections' : nm });
       const acts = h('div', { class: 'actions' });
       if (isMe()) acts.append(h('a', { class: 'btn small', href: '#/new', text: 'New track' }));
       else if (isHidden(userId)) {
@@ -1218,7 +1238,9 @@
         if (hideB) acts.append(hideB);
       }
       head.append(h('div', { class: 'head-row' }, title, acts));
-      head.append(h('p', { class: 'meta', text: isMe()
+      head.append(h('p', { class: 'meta', text: onlyCollections
+        ? 'Group your own tracks into a collection. Tick Public to show it on your page and let other drivers add their own tracks.'
+        : isMe()
         ? 'This is your page: everything you have shared, and the collections you have sorted it into.'
         : (isHidden(userId)
           ? 'You hid this driver, so their tracks are filtered out of lists. Their page is still shown here.'
@@ -1470,6 +1492,7 @@
     const parts = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'new' && parts.length === 1) return { name: 'new' };
+    if (parts[0] === 'collections' && parts.length === 1) return { name: 'collections' };
     if (parts[0] === 'u' && parts[1]) return { name: 'user', id: parts[1] };
     if (parts[0] === 't' && parts[1]) return { name: 'track', id: parts[1], rid: parts[2] === 'r' && parts[3] ? parts[3] : null };
     return { name: 'missing' };
@@ -1488,6 +1511,7 @@
     if (!S.firstRoute) window.scrollTo(0, 0);
     if (rt.name === 'home') showHome();
     else if (rt.name === 'new') showNew();
+    else if (rt.name === 'collections') showCollections(token);
     else if (rt.name === 'user') showUser(rt, token);
     else if (rt.name === 'track') showTrack(rt, token);
     else showMissing('Page not found', 'There is nothing at this address.');

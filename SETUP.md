@@ -30,7 +30,7 @@ Additive: two tables (`collections`, `collection_tracks`), one view (`collection
 
 1. **Run `supabase/update-collections.sql`** in the SQL editor (or run all of `schema.sql` on a fresh project). Safe to re-run, including over the first version of this file.
 2. Upload `index.html`, `app.js`, `api.js`, `styles.css`, `supabase/` and the `.md` files. Do not overwrite `config.js`.
-3. Open your own page with the **Your page** link at the top (or click any author name) to create your first collection. Tick **Public** to share it.
+3. Open **Collections**, the button next to **New track** on the home page (or click any author name for that driver's page), to create your first collection. Tick **Public** to share it.
 
 Collections are private by default, so a collection created before this update is visible only to you until you tick **Public** in its **Edit** form. To publish all your existing collections at once, run this once in the SQL editor:
 

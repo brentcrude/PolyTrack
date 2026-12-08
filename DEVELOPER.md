@@ -17,6 +17,7 @@ Vanilla JS, no build. Script order in `index.html`: `config.js` -> Supabase CDN 
 | `#/t/<trackId>` | track page, default release = newest stable, else newest dev |
 | `#/t/<trackId>/r/<releaseId>` | deep link to a release |
 | `#/u/<userId>` | driver page: that person's tracks and collections (their own page can create and edit collections) |
+| `#/collections` | your collections, linked by the **Collections** button next to **New track** on the home page (same page as `#/u/<you>`, collections only) |
 
 Switching release replaces the URL (no history spam); changing the hash between releases of the same track updates in place without rebuilding the page (comment drafts survive).
 
@@ -50,6 +51,7 @@ Times are server-side epoch milliseconds. A trigger bumps `tracks.updated_at` on
 ## Driver pages and collections
 
 - `#/u/<id>` loads the display name (`api.profiles`) and the person's track summaries (`api.listUserTracks`), then their collections and membership (`api.listCollections`, `api.listCollectionMembers`). Tracks, releases and comments reuse the home-page card and track page.
+- `#/collections` is the same builder with its last argument set: it opens your own page with only the header and collections, no track list, and says to sign in when nobody is. That is where the home page's **Collections** button goes.
 - Collections load independently of the tracks: if `supabase/update-collections.sql` has not been run yet, the page still shows the tracks and says collections could not load, rather than failing.
 - Collections are private by default. Tick **Public** in the create or edit form to list the collection on your page for everyone; a public collection accepts tracks from other signed-in drivers, each of which can only add and remove tracks they authored. The collection owner can always remove any track from it.
 - The create/edit/delete controls render only on your own page. Every write is also guarded by RLS: the membership insert policy requires the track to be yours and the collection to be yours or public, and the delete policy allows the collection owner, the track's author (on a public collection) or an admin.
