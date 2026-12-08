@@ -8,7 +8,9 @@ A small site for sharing Polytrack track codes, organised like a code-hosting re
 - **Difficulty**: the creator picks Easy, Medium, Hard, Expert or Extreme when creating a track (and can change it later).
 - **Ratings**: instead of five stars, a track is rated on a road of **four checkpoints and a finish line** (scores 1 to 5; the finish line is the best score, "Flawless"). One rating per person, changeable, tap your score again to remove it. You can't rate your own track.
 - **Announcements and popups**: admins get an **Announce** button on the home page to broadcast a popup (obnoxious, party, warning, good news or plain). Everyone sees each one once, live if they are already on the site. All popups on the site (toasts, alerts, confirmations, announcements) go through one small `window.Popups` API.
+- **View filters**: **Hide driver** on a card, a track page or a driver page filters that person's tracks out everywhere in your browser (undo them all under **Hidden drivers** on the home page), and **Hide tracks with no creation date** drops tracks whose creation time is missing. Both are remembered per browser and need no account.
 - **Accounts**: email + password. Anyone can browse and copy; signing in lets you create tracks and comment.
+- **Driver pages and collections**: every author name links to that person's page (`#/u/<id>`), which lists their tracks and the collections they have published. On your own page (the **Your page** link up top) you can create a collection, rename or delete it, and add or remove your own tracks. A collection is private by default; tick **Public** to show it to everyone and let other drivers add their own tracks to it. Only the owner changes a collection's name, description and visibility, and nobody can remove a track they did not add.
 
 Static site (GitHub Pages) + Supabase (Postgres, Auth, Realtime). No build step.
 

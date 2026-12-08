@@ -24,6 +24,22 @@ Additive again: one new table, `announcements`. Nothing is renamed or dropped.
 
 If you upload the files before running the SQL, nothing breaks; announcements just do not appear until the table exists.
 
+## Upgrading to collections and driver pages
+
+Additive: two tables (`collections`, `collection_tracks`), one view (`collection_summaries`) and the `collections.is_public` column. Nothing is renamed or dropped.
+
+1. **Run `supabase/update-collections.sql`** in the SQL editor (or run all of `schema.sql` on a fresh project). Safe to re-run, including over the first version of this file.
+2. Upload `index.html`, `app.js`, `api.js`, `styles.css`, `supabase/` and the `.md` files. Do not overwrite `config.js`.
+3. Open your own page with the **Your page** link at the top (or click any author name) to create your first collection. Tick **Public** to share it.
+
+Collections are private by default, so a collection created before this update is visible only to you until you tick **Public** in its **Edit** form. To publish all your existing collections at once, run this once in the SQL editor:
+
+```sql
+update public.collections set is_public = true;
+```
+
+Until step 1 has run the rest of the site works as before; driver pages still list tracks and just say collections could not load.
+
 ## Upgrading from the earlier v2 (before difficulty and ratings)
 
 This update is additive: it adds `tracks.difficulty`, a `ratings` table and three columns on the `track_summaries` view. Nothing is renamed or dropped.

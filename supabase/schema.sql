@@ -104,6 +104,35 @@ select t.id, t.name, t.description, t.author_id, t.created_at, t.updated_at,
            '{}'::text[]) as game_versions
 from public.tracks t;
 
+-- ---------------------------------------------------------------- collections
+-- A collection is one person's grouping of work. It is private by default; mark it public to show it to
+-- everyone and to let other drivers add their own tracks. Only the owner edits the collection itself.
+create table if not exists public.collections (
+  id          uuid    primary key default gen_random_uuid(),
+  name        text    not null check (char_length(name) between 1 and 60),
+  description text    not null default '' check (char_length(description) <= 300),
+  is_public   boolean not null default false,
+  author_id   uuid    not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at  bigint  not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create table if not exists public.collection_tracks (
+  collection_id uuid   not null references public.collections (id) on delete cascade,
+  track_id      uuid   not null references public.tracks (id) on delete cascade,
+  added_at      bigint not null default (extract(epoch from now()) * 1000)::bigint,
+  primary key (collection_id, track_id)
+);
+
+create index if not exists collections_author_idx     on public.collections (author_id, created_at desc);
+create index if not exists collection_tracks_track_idx on public.collection_tracks (track_id);
+
+-- Collections for a profile page, with their size; never includes track codes.
+create or replace view public.collection_summaries with (security_invoker = true) as
+select c.id, c.name, c.description, c.author_id, c.created_at,
+  (select count(*)::int from public.collection_tracks ct where ct.collection_id = c.id) as track_count,
+  c.is_public
+from public.collections c;
+
 -- ---------------------------------------------------------------- migrate v1 rows (once)
 do $$ begin
   if to_regclass('public.tracks_legacy') is not null and not exists (select 1 from public.tracks) then
@@ -122,10 +151,14 @@ grant select on public.tracks, public.track_releases, public.comments, public.tr
 grant select on public.tracks, public.track_releases, public.comments, public.track_summaries to authenticated;
 grant insert, delete on public.tracks, public.track_releases, public.comments to authenticated;
 grant update (name, description) on public.tracks to authenticated;
+grant select on public.collections, public.collection_tracks, public.collection_summaries to anon;
+grant select, insert, delete on public.collections, public.collection_tracks to authenticated;
+grant update (name, description, is_public) on public.collections to authenticated;
 grant select, update on public.profiles to authenticated;
 grant select on public.admins to authenticated;
 grant execute on function public.is_admin() to anon, authenticated;
-grant all on public.tracks, public.track_releases, public.comments, public.profiles, public.admins to service_role;
+grant all on public.tracks, public.track_releases, public.comments, public.profiles, public.admins,
+  public.collections, public.collection_tracks to service_role;
 
 -- ---------------------------------------------------------------- Row Level Security
 alter table public.profiles       enable row level security;
@@ -133,6 +166,8 @@ alter table public.admins         enable row level security;
 alter table public.tracks         enable row level security;
 alter table public.track_releases enable row level security;
 alter table public.comments       enable row level security;
+alter table public.collections    enable row level security;
+alter table public.collection_tracks enable row level security;
 
 drop policy if exists "profiles readable" on public.profiles;
 create policy "profiles readable" on public.profiles for select using (true);
@@ -174,9 +209,49 @@ drop policy if exists "authors and admins delete comments" on public.comments;
 create policy "authors and admins delete comments" on public.comments for delete to authenticated
   using (author_id = auth.uid() or public.is_admin());
 
+-- Everyone can read a public collection; a private one is visible only to its owner (and admins).
+drop policy if exists "collections readable" on public.collections;
+drop policy if exists "public collections and own" on public.collections;
+create policy "public collections and own" on public.collections for select
+  using (is_public or author_id = auth.uid() or public.is_admin());
+drop policy if exists "signed-in users create own collections" on public.collections;
+create policy "signed-in users create own collections" on public.collections for insert to authenticated
+  with check (author_id = auth.uid());
+drop policy if exists "owners edit collections" on public.collections;
+create policy "owners edit collections" on public.collections for update to authenticated
+  using (author_id = auth.uid()) with check (author_id = auth.uid());
+drop policy if exists "owners and admins delete collections" on public.collections;
+create policy "owners and admins delete collections" on public.collections for delete to authenticated
+  using (author_id = auth.uid() or public.is_admin());
+
+-- Membership follows its collection: readable when that collection is public or yours.
+drop policy if exists "collection tracks readable" on public.collection_tracks;
+create policy "collection tracks readable" on public.collection_tracks for select
+  using (exists (select 1 from public.collections c
+                  where c.id = collection_id
+                    and (c.is_public or c.author_id = auth.uid() or public.is_admin())));
+-- Put a track in a collection only if you authored that track and the collection is yours or public.
+drop policy if exists "owners group their own tracks" on public.collection_tracks;
+drop policy if exists "own tracks into own or public collections" on public.collection_tracks;
+create policy "own tracks into own or public collections" on public.collection_tracks for insert to authenticated
+  with check (exists (select 1 from public.collections c
+                        join public.tracks t on t.id = track_id
+                       where c.id = collection_id
+                         and t.author_id = auth.uid()
+                         and (c.author_id = auth.uid() or c.is_public)));
+-- The collection owner removes anything; anyone else only removes their own track from a public collection.
+drop policy if exists "owners and admins remove collection tracks" on public.collection_tracks;
+drop policy if exists "owners and contributors remove collection tracks" on public.collection_tracks;
+create policy "owners and contributors remove collection tracks" on public.collection_tracks for delete to authenticated
+  using (exists (select 1 from public.collections c where c.id = collection_id and c.author_id = auth.uid())
+         or exists (select 1 from public.collections c
+                      join public.tracks t on t.id = track_id
+                     where c.id = collection_id and c.is_public and t.author_id = auth.uid())
+         or public.is_admin());
+
 -- ---------------------------------------------------------------- live updates
 do $$ declare t text; begin
-  foreach t in array array['tracks', 'track_releases', 'comments'] loop
+  foreach t in array array['tracks', 'track_releases', 'comments', 'collections', 'collection_tracks'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null; end;

@@ -10,7 +10,8 @@
 (function () {
   'use strict';
 
-  const MAX = { name: 60, desc: 500, notes: 1000, ver: 24, comment: 2000, code: 200000, annTitle: 80, annBody: 1000 };
+  const MAX = { name: 60, desc: 500, notes: 1000, ver: 24, comment: 2000, code: 200000, annTitle: 80, annBody: 1000,
+    collName: 60, collDesc: 300 };
   const VER_RE = /^[A-Za-z0-9][A-Za-z0-9._+\- ]{0,23}$/;
   const $ = (id) => document.getElementById(id);
 
@@ -166,6 +167,40 @@
   function store(key, val) { try { localStorage.setItem(key, val); } catch (e) { /* storage may be blocked */ } }
   function recall(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
 
+  /* ---------- display filters: hidden drivers and tracks with no creation date ----------
+   * Both are this browser's own preferences (localStorage), so they need no database change.
+   * Hidden drivers are stored as ids; their names are looked up only when the list is shown. */
+  function hiddenFromStorage() {
+    try {
+      const raw = localStorage.getItem('pt-hidden-users');
+      const ids = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : []);
+    } catch (e) { return new Set(); }
+  }
+  S.hidden = hiddenFromStorage();
+  S.hideUndated = recall('pt-hide-undated') === '1';
+
+  const isHidden = (id) => !!(id && S.hidden.has(id));
+  const datedOk = (t) => !S.hideUndated || !!(t && t.createdAt);
+  function setHidden(id, hide) {
+    if (!id) return;
+    if (hide) S.hidden.add(id); else S.hidden.delete(id);
+    try { localStorage.setItem('pt-hidden-users', JSON.stringify(Array.from(S.hidden))); } catch (e) { /* storage may be blocked */ }
+  }
+
+  // A small "Hide driver" control for cards and track pages, so the filter is one click away from the content.
+  function hideDriverButton(id, label) {
+    if (!id || (S.me.id && S.me.id === id) || isHidden(id)) return null;
+    const b = h('button', { class: 'hide-btn', type: 'button', text: 'Hide driver' });
+    b.setAttribute('aria-label', 'Hide tracks by ' + (label || 'this driver'));
+    b.addEventListener('click', () => {
+      setHidden(id, true);
+      toast('Driver hidden. Restore them under “Hidden drivers” on the tracks page.');
+      route(true);
+    });
+    return b;
+  }
+
   // Fill every [data-author] under root with the author's display name.
   function fillNames(root, ids) {
     const uniq = Array.from(new Set(ids.filter(Boolean)));
@@ -177,7 +212,10 @@
       });
     }, () => { /* names stay as placeholders */ });
   }
-  const authorSpan = (id) => h('span', { 'data-author': id || '', text: id ? '…' : 'Someone' });
+  // Author names link to that person's page; fillNames() fills in the display name.
+  const authorSpan = (id) => (id
+    ? h('a', { class: 'who-link', href: '#/u/' + encodeURIComponent(id), 'data-author': id, text: '…' })
+    : h('span', { text: 'Someone' }));
 
   // Two-tap delete: the first tap arms the button, the second (within 4 s) confirms.
   function deleteButton(key, label, rerender, onConfirm) {
@@ -407,6 +445,7 @@
       if (H.channel === 'dev' && !t.latestDev) return false;
       if (H.version !== 'all' && t.gameVersions.indexOf(H.version) === -1) return false;
       if (H.diff !== 'all' && String(t.difficulty) !== H.diff) return false;
+      if (isHidden(t.authorId) || !datedOk(t)) return false;
       if (RECENT[H.recent] && t.updatedAt < Date.now() - RECENT[H.recent]) return false;
       if (q && (t.name + ' ' + t.description).toLowerCase().indexOf(q) === -1) return false;
       return true;
@@ -428,6 +467,10 @@
     if (t.latestStable) tags.append(h('span', { class: 'pill stable', text: 'Stable v' + t.latestStable }));
     if (t.latestDev) tags.append(h('span', { class: 'pill dev', text: 'Dev v' + t.latestDev }));
     if (!t.latestStable && !t.latestDev) tags.append(h('span', { class: 'pill plain', text: 'No releases yet' }));
+    const by = h('div', { class: 'meta' }, 'by ', authorSpan(t.authorId));
+    const hideBtn = hideDriverButton(t.authorId);
+    if (hideBtn) by.append(' · ', hideBtn);
+    by.append(' · ' + plural(t.releaseCount, 'release') + ' · ' + plural(t.commentCount, 'comment') + ' · updated ' + fmtDate(t.updatedAt));
     return h('li', { class: 'tcard' },
       h('h3', {}, h('a', { href: '#/t/' + encodeURIComponent(t.id), text: t.name })),
       t.description ? h('p', { class: 'desc', text: t.description }) : h('p', { class: 'desc none', text: 'No description.' }),
@@ -435,8 +478,37 @@
       h('div', { class: 'card-rate' },
         checkpointBar({ small: true, value: Math.round(t.ratingAvg || 0), label: ratingText(t.ratingAvg || 0, t.ratingCount) }),
         h('span', { class: 'meta', text: t.ratingCount ? t.ratingAvg.toFixed(1) + ' (' + t.ratingCount + ')' : 'No ratings yet' })),
-      h('div', { class: 'meta' }, 'by ', authorSpan(t.authorId), ' · ' + plural(t.releaseCount, 'release') + ' · ' + plural(t.commentCount, 'comment') + ' · updated ' + fmtDate(t.updatedAt))
+      by
     );
+  }
+
+  // The hidden-driver filter's undo list: who is hidden, and a way to show each one (or all) again.
+  function hiddenDriversPanel() {
+    const ids = Array.from(S.hidden);
+    const btn = h('button', { class: 'chip hide-toggle', type: 'button', 'aria-expanded': 'false',
+      text: 'Hidden drivers (' + ids.length + ')' });
+    const box = h('div', { class: 'hide-panel', hidden: true, 'aria-label': 'Hidden drivers' });
+    btn.addEventListener('click', () => { box.hidden = !box.hidden; btn.setAttribute('aria-expanded', String(!box.hidden)); });
+    if (!ids.length) {
+      box.append(h('p', { class: 'hint', text: 'No drivers hidden. Use “Hide driver” on a track card to filter someone out.' }));
+    } else {
+      const list = h('ul', { class: 'hide-list' });
+      ids.forEach((id) => {
+        const name = h('span', { 'data-author': id, text: '…' });
+        const back = h('button', { class: 'btn small plain', type: 'button', text: 'Show again', 'aria-label': 'Show tracks from this driver again' });
+        back.addEventListener('click', () => { setHidden(id, false); route(true); });
+        list.append(h('li', {}, name, back));
+      });
+      const all = h('button', { class: 'btn small plain', type: 'button', text: 'Show every driver again' });
+      all.addEventListener('click', () => {
+        S.hidden.clear();
+        try { localStorage.removeItem('pt-hidden-users'); } catch (e) { /* storage may be blocked */ }
+        route(true);
+      });
+      box.append(list, all);
+      fillNames(box, ids);
+    }
+    return { btn, box };
   }
 
   function showHome() {
@@ -446,6 +518,7 @@
     S.annRender = ann ? ann.render : null;
     const stats = h('p', { class: 'stats', id: 'h-stats' });
     const list = h('ul', { class: 'tracks', id: 'tracks' });
+    const hide = hiddenDriversPanel();
     const labels = { all: 'All', stable: 'Stable', dev: 'Dev' };
     const chips = ['all', 'stable', 'dev'].map((c) => {
       const b = h('button', { class: 'chip', type: 'button', 'data-home-chan': c, 'aria-pressed': String(H.channel === c), text: labels[c] });
@@ -468,6 +541,16 @@
       h('option', { value: '7', text: 'Updated this week' }), h('option', { value: '30', text: 'Updated this month' }));
     rsel.value = H.recent;
     rsel.addEventListener('change', () => { H.recent = rsel.value; renderTracks(); });
+    // Tracks imported without a creation time show as undated; this hides them everywhere.
+    const undated = h('input', { type: 'checkbox', id: 'h-undated' });
+    undated.checked = S.hideUndated;
+    undated.addEventListener('change', () => {
+      S.hideUndated = undated.checked;
+      store('pt-hide-undated', S.hideUndated ? '1' : '');
+      renderTracks();
+    });
+    const undatedLabel = h('label', { class: 'check inline', for: 'h-undated', title: 'Tracks whose creation time is missing from the database' },
+      undated, h('span', { text: 'Hide tracks with no creation date' }));
     const sort = h('select', { id: 'h-sort', 'aria-label': 'Sort order' },
       h('option', { value: 'updated', text: 'Recently updated' }),
       h('option', { value: 'created', text: 'Newest tracks' }),
@@ -489,6 +572,7 @@
 
     function clearFilters() {
       H.channel = 'all'; H.version = 'all'; H.diff = 'all'; H.recent = 'any'; H.q = ''; H.sort = 'updated';
+      S.hideUndated = false; store('pt-hide-undated', ''); undated.checked = false;
       q.value = ''; sort.value = 'updated'; dsel.value = 'all'; rsel.value = 'any';
       syncChips(); renderVersionSelect(); renderTracks();
     }
@@ -496,9 +580,11 @@
     function renderTracks() {
       list.textContent = '';
       const t = H.tracks;
+      const hiddenN = t.filter((x) => isHidden(x.authorId)).length;
       stats.textContent = H.loaded
         ? plural(t.length, 'track') + ' · ' + plural(t.reduce((n, x) => n + x.releaseCount, 0), 'release') + ' · ' +
-          t.filter((x) => x.latestStable).length + ' with a stable release · ' + t.filter((x) => x.latestDev).length + ' with a dev release'
+          t.filter((x) => x.latestStable).length + ' with a stable release · ' + t.filter((x) => x.latestDev).length + ' with a dev release' +
+          (hiddenN ? ' · ' + hiddenN + ' hidden' : '')
         : '';
       if (!H.loaded) { list.append(h('li', { class: 'empty' }, h('h3', { text: 'Loading tracks' }), h('p', { text: 'Fetching the latest list.' }))); return; }
       if (!t.length) {
@@ -521,7 +607,9 @@
       h('div', { class: 'head-row' }, title, h('div', { class: 'actions' }, ann ? ann.btn : null, h('a', { class: 'btn small', href: '#/new', text: 'New track' }))),
       ann ? ann.box : null,
       stats,
-      h('div', { class: 'tools' }, h('div', { class: 'chan', role: 'group', 'aria-label': 'Release channel filter' }, chips), q, vsel, dsel, rsel, sort),
+      h('div', { class: 'tools' }, h('div', { class: 'chan', role: 'group', 'aria-label': 'Release channel filter' }, chips), q, vsel, dsel, rsel, sort,
+        h('div', { class: 'hide-row' }, hide.btn, undatedLabel)),
+      hide.box,
       list
     );
     renderVersionSelect();
@@ -655,8 +743,13 @@
     const commentList = h('ul', { class: 'comments', id: 'comments' });
     const commentBox = h('div', {});
 
+    root.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }));
+    if (isHidden(track.authorId)) {
+      const show = h('button', { class: 'btn small', type: 'button', text: 'Show this driver again' });
+      show.addEventListener('click', () => { setHidden(track.authorId, false); route(true); });
+      root.append(h('p', { class: 'notice', role: 'status' }, 'You hid this driver, so their tracks are filtered out of lists. ', show));
+    }
     root.append(
-      h('a', { class: 'crumb', href: '#/', text: '← All tracks' }),
       head, editBox, addBox, ratingBox,
       h('h3', { class: 'section-title', text: 'Release' }), relBar, panel,
       historyTitle, history,
@@ -704,7 +797,7 @@
       head.append(title);
       head.append(t.description ? h('p', { class: 'desc', id: 't-desc', text: t.description }) : h('p', { class: 'desc none', id: 't-desc', text: 'No description.' }));
       head.append(h('div', { class: 'tags' }, diffPill(t.difficulty, 't-diff')));
-      head.append(h('div', { class: 'meta' }, 'by ', authorSpan(t.authorId), ' · created ' + fmtDate(t.createdAt) + ' · updated ' + fmtDate(t.updatedAt)));
+      head.append(h('div', { class: 'meta' }, 'by ', authorSpan(t.authorId), ' · created ' + (fmtDate(t.createdAt) || 'unknown') + ' · updated ' + fmtDate(t.updatedAt)));
       const actions = h('div', { class: 'actions' });
       if (isOwner()) {
         const edit = h('button', { class: 'btn small plain', type: 'button', id: 'edit-btn', text: 'Edit track', 'aria-expanded': String(!editBox.hidden) });
@@ -719,6 +812,8 @@
           catch (e) { toast('Could not delete that track.'); renderHead(); }
         }));
       }
+      const hideB = hideDriverButton(t.authorId);
+      if (hideB) actions.append(hideB);
       if (actions.children.length) head.append(actions);
       fillNames(head, [t.authorId]);
     }
@@ -1058,6 +1153,312 @@
     focusHeading(head.querySelector('h2'));
   }
 
+  /* ---------- user page: one driver's tracks and collections ---------- */
+  async function showUser(ru, token) {
+    const v = S.view;
+    v.append(h('p', { class: 'loading', text: 'Loading page…' }));
+    let tracks = [], name = '';
+    try {
+      const ps = await S.api.profiles([ru.id]).catch(() => ({}));
+      name = (ps[ru.id] && ps[ru.id].name) || '';
+      tracks = await S.api.listUserTracks(ru.id);
+    } catch (e) {
+      if (token !== S.nav) return;
+      v.textContent = '';
+      setBanner('Could not load this page. Reload to try again.');
+      const hd = h('h2', { class: 'page-title', text: 'Page unavailable' });
+      v.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }), h('div', { class: 'head-row' }, hd),
+        emptyCard('Page unavailable', 'The tracks could not be loaded. Reload to try again.'));
+      focusHeading(hd);
+      return;
+    }
+    if (token !== S.nav) return;
+    v.textContent = '';
+    buildUserPage(ru.id, name, tracks, token);
+  }
+
+  function buildUserPage(userId, name, initialTracks, token) {
+    const U = { tracks: initialTracks || [], extraTracks: [], myTracks: [], collections: [], members: [],
+      collectionsOk: true, editing: null };
+    const isMe = () => !!S.me.id && S.me.id === userId;
+    // A public collection by someone else accepts tracks from any signed-in driver.
+    const canContribute = (c) => !isMe() && c.isPublic && !!S.me.id;
+    const canRemove = (c, t) => isMe() || (c.isPublic && t.authorId === S.me.id);
+    const alive = () => token === S.nav && S.user === U;
+    const displayName = () => name || 'Driver';
+
+    const root = h('div', { class: 'user-page' });
+    const head = h('section', { class: 'uhead', 'aria-label': 'Driver' });
+    const stats = h('p', { class: 'stats', id: 'u-stats' });
+    const collFormBox = h('div', {});
+    const collBox = h('div', { class: 'coll-list' });
+    const collSection = h('section', { class: 'u-collections', 'aria-label': 'Collections' },
+      h('h3', { class: 'section-title', text: 'Collections' }), collFormBox, collBox);
+    const tracksTitle = h('h3', { class: 'section-title' });
+    const trackList = h('ul', { class: 'tracks', id: 'u-tracks' });
+
+    root.append(h('a', { class: 'crumb', href: '#/', text: '← All tracks' }), head, stats, collSection, tracksTitle, trackList);
+    S.view.append(root);
+    S.user = U;
+
+    /* -- header -- */
+    function renderHead() {
+      head.textContent = '';
+      const nm = displayName();
+      document.title = nm + ' · Polytrack Codes';
+      const title = h('h2', { class: 'page-title', id: 'u-name', text: nm });
+      const acts = h('div', { class: 'actions' });
+      if (isMe()) acts.append(h('a', { class: 'btn small', href: '#/new', text: 'New track' }));
+      else if (isHidden(userId)) {
+        const show = h('button', { class: 'btn small', type: 'button', text: 'Show this driver again' });
+        show.addEventListener('click', () => { setHidden(userId, false); route(true); });
+        acts.append(show);
+      } else {
+        const hideB = hideDriverButton(userId, nm);
+        if (hideB) acts.append(hideB);
+      }
+      head.append(h('div', { class: 'head-row' }, title, acts));
+      head.append(h('p', { class: 'meta', text: isMe()
+        ? 'This is your page: everything you have shared, and the collections you have sorted it into.'
+        : (isHidden(userId)
+          ? 'You hid this driver, so their tracks are filtered out of lists. Their page is still shown here.'
+          : 'Tracks and collections shared by this driver.') }));
+    }
+
+    function renderStats() {
+      const t = U.tracks;
+      stats.textContent = plural(t.length, 'track') + ' · ' + plural(t.reduce((n, x) => n + x.releaseCount, 0), 'release') + ' · ' +
+        plural(t.reduce((n, x) => n + x.commentCount, 0), 'comment') +
+        (U.collectionsOk ? ' · ' + plural(U.collections.length, 'collection') : '');
+    }
+
+    const shownTracks = () => U.tracks.filter((t) => !isHidden(t.authorId) && datedOk(t));
+
+    function renderTracks() {
+      const rows = shownTracks();
+      tracksTitle.textContent = 'Tracks (' + rows.length + ')';
+      trackList.textContent = '';
+      if (!U.tracks.length) {
+        trackList.append(h('li', {}, emptyCard('No tracks yet',
+          isMe() ? 'Create a track and publish a release; it appears here and on the home page.' : 'This driver has not shared a track yet.',
+          isMe() ? h('a', { class: 'btn ghost small', href: '#/new', text: 'Create a track' }) : null)));
+        return;
+      }
+      if (!rows.length) {
+        trackList.append(h('li', {}, emptyCard('No tracks to show',
+          'Your hidden drivers or the “no creation date” filter hide every track on this page.')));
+        return;
+      }
+      rows.forEach((t) => trackList.append(trackCard(t)));
+      fillNames(trackList, rows.map((t) => t.authorId));
+    }
+
+    /* -- collections -- */
+    const memberTracks = (cid) => {
+      const all = U.tracks.concat(U.extraTracks);
+      return U.members.filter((m) => m.collectionId === cid)
+        .map((m) => all.find((t) => t.id === m.trackId))
+        .filter((t) => !!t && !isHidden(t.authorId) && datedOk(t));
+    };
+
+    function renderCollections() {
+      collSection.hidden = !isMe() && !U.collections.length && U.collectionsOk;
+      collFormBox.textContent = '';
+      collBox.textContent = '';
+      if (isMe()) collFormBox.append(newCollectionForm());
+      if (!U.collectionsOk) {
+        collBox.append(h('p', { class: 'hint', text: 'Collections could not load. If the site was just updated, run supabase/update-collections.sql (see SETUP.md).' }));
+        return;
+      }
+      if (!U.collections.length) {
+        collBox.append(h('p', { class: 'hint', text: isMe() ? 'No collections yet. Group your tracks into one above.' : 'No collections yet.' }));
+        return;
+      }
+      U.collections.forEach((c) => collBox.append(collectionCard(c)));
+    }
+
+    function newCollectionForm() {
+      const nameIn = h('input', { type: 'text', id: 'coll-new-name', maxlength: MAX.collName, autocomplete: 'off', placeholder: 'e.g. My best tracks' });
+      const eName = h('p', { class: 'err', role: 'alert' });
+      const descIn = h('textarea', { id: 'coll-new-desc', class: 'short', maxlength: MAX.collDesc, placeholder: 'What ties these tracks together? (optional)' });
+      const pubIn = h('input', { type: 'checkbox', id: 'coll-new-public' });
+      const pubBox = h('div', { class: 'field' },
+        h('label', { class: 'check' }, pubIn,
+          h('span', { text: 'Public: show it to everyone and let other drivers add their own tracks' })));
+      const submit = h('button', { class: 'btn', type: 'submit', text: 'Create collection' });
+      const form = h('form', { class: 'form coll-form', novalidate: true },
+        h('h3', { class: 'form-title', text: 'New collection' }),
+        field('Collection name', nameIn, eName),
+        field('Description (optional)', descIn),
+        pubBox,
+        h('div', { class: 'submit-row' }, submit));
+      let busy = false;
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const nm = nameIn.value.trim();
+        if (!nm) { setErr(eName, nameIn, 'Give the collection a name.'); return; }
+        setErr(eName, nameIn, '');
+        busy = true; submit.disabled = true;
+        try {
+          await S.api.createCollection({ name: nm.slice(0, MAX.collName), description: descIn.value.trim().slice(0, MAX.collDesc), isPublic: pubIn.checked });
+          nameIn.value = ''; descIn.value = ''; pubIn.checked = false;
+          toast('Collection created');
+          await load();
+        } catch (err) {
+          setErr(eName, nameIn, err && err.code === 'forbidden' ? 'Sign in to create a collection.' : 'Could not create the collection. Try again in a moment.');
+        }
+        busy = false; submit.disabled = false;
+      });
+      return form;
+    }
+
+    function collectionCard(c) {
+      if (U.editing === c.id) return h('section', { class: 'coll-card', 'aria-label': 'Editing collection ' + c.name }, editCollectionForm(c));
+      const items = memberTracks(c.id);
+      const actions = h('div', { class: 'actions' });
+      if (isMe()) {
+        const ren = h('button', { class: 'btn small plain', type: 'button', text: 'Edit', 'aria-label': 'Edit collection ' + c.name });
+        ren.addEventListener('click', () => { U.editing = c.id; renderCollections(); });
+        actions.append(ren, deleteButton('coll:' + c.id, 'collection ' + c.name, renderCollections, async () => {
+          try { await S.api.deleteCollection(c.id); toast('Collection deleted'); await load(); }
+          catch (e) { toast('Could not delete that collection.'); renderCollections(); }
+        }));
+      }
+      const badge = c.isPublic ? h('span', { class: 'coll-badge pub', text: 'Public' })
+        : (isMe() ? h('span', { class: 'coll-badge', text: 'Private' }) : null);
+      const total = U.members.filter((m) => m.collectionId === c.id).length;
+      const card = h('section', { class: 'coll-card', 'aria-label': 'Collection ' + c.name },
+        h('div', { class: 'coll-head' }, h('h3', { class: 'coll-name', text: c.name }), badge,
+          h('span', { class: 'meta', text: plural(total, 'track') }), actions));
+      if (c.description) card.append(h('p', { class: 'desc', text: c.description }));
+      if (!items.length) card.append(h('p', { class: 'hint', text: 'No tracks in this collection yet.' }));
+      else {
+        const ul = h('ul', { class: 'coll-tracks' });
+        items.forEach((t) => {
+          const li = h('li', {}, h('a', { href: '#/t/' + encodeURIComponent(t.id), text: t.name }),
+            h('span', { class: 'meta', text: t.latestStable ? 'Stable v' + t.latestStable : (t.latestDev ? 'Dev v' + t.latestDev : 'No releases yet') }));
+          if (canRemove(c, t)) {
+            const rm = h('button', { class: 'btn small plain', type: 'button', 'aria-label': 'Remove ' + t.name + ' from ' + c.name, text: 'Remove' });
+            rm.addEventListener('click', async () => {
+              rm.disabled = true;
+              try { await S.api.removeFromCollection(c.id, t.id); toast('Removed from ' + c.name); await load(); }
+              catch (e) { toast('Could not remove that track.'); rm.disabled = false; }
+            });
+            li.append(rm);
+          }
+          ul.append(li);
+        });
+        card.append(ul);
+      }
+      if (isMe() || canContribute(c)) card.append(addToCollectionForm(c));
+      return card;
+    }
+
+    function addToCollectionForm(c) {
+      const mine = isMe() ? U.tracks : U.myTracks;
+      // Count membership from the raw rows: a hidden track is still in the collection, so do not offer it again.
+      const present = new Set(U.members.filter((m) => m.collectionId === c.id).map((m) => m.trackId));
+      const pool = mine.filter((t) => !present.has(t.id));
+      if (!pool.length) {
+        return h('p', { class: 'hint', text: mine.length ? 'Every one of your tracks is already in this collection.'
+          : 'You have no tracks to add yet.' });
+      }
+      const sel = h('select', { id: 'coll-add-' + c.id, 'aria-label': 'Track to add to ' + c.name },
+        pool.map((t) => h('option', { value: t.id, text: t.name })));
+      const add = h('button', { class: 'btn small', type: 'submit', text: 'Add track' });
+      const form = h('form', { class: 'coll-add' }, h('label', { class: 'lab', for: 'coll-add-' + c.id, text: 'Add one of your tracks' }), sel, add);
+      let busy = false;
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        busy = true; add.disabled = true;
+        try { await S.api.addToCollection(c.id, sel.value); toast('Added to ' + c.name); await load(); }
+        catch (err) { toast(err && err.code === 'duplicate' ? 'That track is already in this collection.' : 'Could not add that track.'); }
+        busy = false; add.disabled = false;
+      });
+      return form;
+    }
+
+    function editCollectionForm(c) {
+      const nameIn = h('input', { type: 'text', id: 'coll-edit-name', maxlength: MAX.collName, autocomplete: 'off' });
+      nameIn.value = c.name;
+      const eName = h('p', { class: 'err', role: 'alert' });
+      const descIn = h('textarea', { id: 'coll-edit-desc', class: 'short', maxlength: MAX.collDesc });
+      descIn.value = c.description;
+      const pubIn = h('input', { type: 'checkbox', id: 'coll-edit-public' });
+      pubIn.checked = !!c.isPublic;
+      const pubBox = h('div', { class: 'field' },
+        h('label', { class: 'check' }, pubIn,
+          h('span', { text: 'Public: show it to everyone and let other drivers add their own tracks' })));
+      const save = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+      const cancel = h('button', { class: 'btn plain', type: 'button', text: 'Cancel' });
+      cancel.addEventListener('click', () => { U.editing = null; renderCollections(); });
+      const form = h('form', { class: 'form coll-form', novalidate: true },
+        h('h3', { class: 'form-title', text: 'Edit collection' }),
+        field('Collection name', nameIn, eName), field('Description (optional)', descIn), pubBox,
+        h('div', { class: 'submit-row' }, save, cancel));
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const nm = nameIn.value.trim();
+        if (!nm) { setErr(eName, nameIn, 'Give the collection a name.'); return; }
+        setErr(eName, nameIn, '');
+        save.disabled = true;
+        try {
+          await S.api.updateCollection(c.id, { name: nm.slice(0, MAX.collName), description: descIn.value.trim().slice(0, MAX.collDesc), isPublic: pubIn.checked });
+          U.editing = null; toast('Collection saved');
+          await load();
+        } catch (err) {
+          setErr(eName, nameIn, err && err.code === 'forbidden' ? 'Only you can edit your collections.' : 'Could not save. Try again in a moment.');
+          save.disabled = false;
+        }
+      });
+      nameIn.focus();
+      return form;
+    }
+
+    /* -- loading -- */
+    async function load() {
+      try {
+        const rows = await S.api.listUserTracks(userId);
+        if (!alive()) return;
+        U.tracks = rows;
+      } catch (e) {
+        if (!alive()) return;
+        setBanner('Could not load these tracks. Reload to try again.');
+      }
+      try {
+        const cols = await S.api.listCollections(userId);
+        if (!alive()) return;
+        U.collections = cols;
+        const members = cols.length ? await S.api.listCollectionMembers(cols.map((c) => c.id)) : [];
+        if (!alive()) return;
+        U.members = members;
+        // A public collection can hold tracks from other drivers; summaries fill in their names.
+        const known = new Set(U.tracks.map((t) => t.id));
+        const extraIds = Array.from(new Set(members.map((m) => m.trackId))).filter((id) => !known.has(id));
+        U.extraTracks = extraIds.length ? await S.api.listTracksByIds(extraIds) : [];
+        if (!alive()) return;
+        // Viewing someone else's page, your own tracks are what you may contribute.
+        U.myTracks = !isMe() && S.me.id && cols.some((c) => c.isPublic)
+          ? await S.api.listUserTracks(S.me.id).catch(() => []) : [];
+        if (!alive()) return;
+        U.collectionsOk = true;
+        setBanner('');
+      } catch (e) {
+        if (!alive()) return;
+        U.collectionsOk = false;
+      }
+      if (!alive()) return;
+      renderStats(); renderTracks(); renderCollections();
+    }
+
+    S.refresh = load;
+    renderHead(); renderStats(); renderTracks(); renderCollections();
+    load();
+    focusHeading(head.querySelector('h2'));
+  }
+
   /* ---------- routing ---------- */
   function focusHeading(el) {
     if (!el || S.firstRoute) return;
@@ -1069,21 +1470,25 @@
     const parts = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
     if (!parts.length) return { name: 'home' };
     if (parts[0] === 'new' && parts.length === 1) return { name: 'new' };
+    if (parts[0] === 'u' && parts[1]) return { name: 'user', id: parts[1] };
     if (parts[0] === 't' && parts[1]) return { name: 'track', id: parts[1], rid: parts[2] === 'r' && parts[3] ? parts[3] : null };
     return { name: 'missing' };
   }
 
-  function route() {
+  // force = true rebuilds the view even on the track page, which otherwise updates in place (keeping comment drafts).
+  // Only a literal true counts, because hashchange passes an event object.
+  function route(force) {
     const rt = parseHash();
-    if (rt.name === 'track' && S.track && S.track.id === rt.id && S.view.contains(S.track.root)) { S.track.onRoute(rt.rid); return; }
+    if (force !== true && rt.name === 'track' && S.track && S.track.id === rt.id && S.view.contains(S.track.root)) { S.track.onRoute(rt.rid); return; }
     const token = ++S.nav;
-    S.refresh = null; S.track = null; S.pending = null; S.annRender = null;
+    S.refresh = null; S.track = null; S.user = null; S.pending = null; S.annRender = null;
     document.title = 'Polytrack Codes';
     S.view.textContent = '';
     setBanner('');
     if (!S.firstRoute) window.scrollTo(0, 0);
     if (rt.name === 'home') showHome();
     else if (rt.name === 'new') showNew();
+    else if (rt.name === 'user') showUser(rt, token);
     else if (rt.name === 'track') showTrack(rt, token);
     else showMissing('Page not found', 'There is nothing at this address.');
     S.firstRoute = false;
@@ -1095,7 +1500,13 @@
     if (!auth) return;
     const form = $('auth-form'), who = $('auth-who'), msg = $('auth-msg');
     auth.user().then((u) => {
-      if (u) { who.hidden = false; $('auth-label').textContent = 'Signed in' + (u.email ? ' as ' + u.email : '') + '.'; }
+      if (u) {
+        who.hidden = false;
+        $('auth-label').textContent = 'Signed in' + (u.email ? ' as ' + u.email : '') + '.';
+        const page = $('auth-page');
+        page.href = '#/u/' + encodeURIComponent(u.id);
+        page.hidden = false;
+      }
       else form.hidden = false;
     });
     let mode = 'in';

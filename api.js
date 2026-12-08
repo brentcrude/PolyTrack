@@ -37,6 +37,11 @@
       body: r.body, createdAt: num(r.created_at) };
   }
 
+  function collectionOf(r) {
+    return { id: r.id, name: r.name, description: r.description || '', isPublic: r.is_public === true,
+      authorId: r.author_id, trackCount: num(r.track_count), createdAt: num(r.created_at) };
+  }
+
   var ANN_STYLES = ['info', 'success', 'warn', 'party', 'loud'];
   function announcementOf(r) {
     return { id: r.id, title: r.title, body: r.body || '', style: ANN_STYLES.indexOf(r.style) !== -1 ? r.style : 'info',
@@ -143,6 +148,55 @@
       },
       deleteComment: function (id) { return run(client.from('comments').delete().eq('id', id)).then(function () {}); },
 
+      // A person's own tracks and collections (their page).
+      listUserTracks: function (userId) {
+        return orMissing(run(client.from('track_summaries').select('*').eq('author_id', userId)
+          .order('updated_at', { ascending: false }).limit(500)))
+          .then(function (rows) { return (rows || []).map(summaryOf); });
+      },
+      // Track summaries for a set of ids: a public collection can hold tracks from several drivers.
+      listTracksByIds: function (ids) {
+        ids = [].concat(ids).filter(Boolean);
+        if (!ids.length) return Promise.resolve([]);
+        return orMissing(run(client.from('track_summaries').select('*').in('id', ids).limit(500)))
+          .then(function (rows) { return (rows || []).map(summaryOf); });
+      },
+      listCollections: function (userId) {
+        return orMissing(run(client.from('collection_summaries').select('*').eq('author_id', userId)
+          .order('created_at', { ascending: true }).limit(200)))
+          .then(function (rows) { return (rows || []).map(collectionOf); });
+      },
+      // Membership rows for several collections at once: [{ collectionId, trackId, addedAt }].
+      listCollectionMembers: function (ids) {
+        ids = [].concat(ids).filter(Boolean);
+        if (!ids.length) return Promise.resolve([]);
+        return orMissing(run(client.from('collection_tracks').select('collection_id,track_id,added_at')
+          .in('collection_id', ids).order('added_at', { ascending: true })))
+          .then(function (rows) {
+            return (rows || []).map(function (r) { return { collectionId: r.collection_id, trackId: r.track_id, addedAt: num(r.added_at) }; });
+          });
+      },
+      createCollection: function (v) {
+        return signedIn().then(function () {
+          return run(client.from('collections').insert({ name: v.name, description: v.description || '', is_public: !!v.isPublic }).select('id').single());
+        }).then(function (r) { return { id: r.id }; });
+      },
+      updateCollection: function (id, v) {
+        return signedIn().then(function () {
+          return run(client.from('collections').update({ name: v.name, description: v.description || '', is_public: !!v.isPublic }).eq('id', id));
+        }).then(function () {});
+      },
+      deleteCollection: function (id) { return run(client.from('collections').delete().eq('id', id)).then(function () {}); },
+      // You can only add tracks you authored, to your own collections or to a public one (enforced by RLS).
+      addToCollection: function (collectionId, trackId) {
+        return signedIn().then(function () {
+          return run(client.from('collection_tracks').insert({ collection_id: collectionId, track_id: trackId }));
+        }).then(function () {});
+      },
+      removeFromCollection: function (collectionId, trackId) {
+        return run(client.from('collection_tracks').delete().eq('collection_id', collectionId).eq('track_id', trackId)).then(function () {});
+      },
+
       // Scores only (1 to 5), one per person, so the page can draw the distribution and find your own.
       listRatings: function (trackId) {
         return orMissing(run(client.from('ratings').select('user_id,score').eq('track_id', trackId)))
@@ -200,7 +254,7 @@
         var chan = null;
         try {
           chan = client.channel('polytrack-feed');
-          ['tracks', 'track_releases', 'comments', 'ratings', 'announcements'].forEach(function (t) {
+          ['tracks', 'track_releases', 'comments', 'ratings', 'announcements', 'collections', 'collection_tracks'].forEach(function (t) {
             chan = chan.on('postgres_changes', { event: '*', schema: 'public', table: t }, fn);
           });
           chan.subscribe();
@@ -245,5 +299,6 @@
   }
 
   return { create: create, install: install, mapError: mapError,
-    trackOf: trackOf, summaryOf: summaryOf, releaseOf: releaseOf, commentOf: commentOf, announcementOf: announcementOf };
+    trackOf: trackOf, summaryOf: summaryOf, releaseOf: releaseOf, commentOf: commentOf, announcementOf: announcementOf,
+    collectionOf: collectionOf };
 });

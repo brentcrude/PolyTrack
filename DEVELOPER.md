@@ -16,6 +16,7 @@ Vanilla JS, no build. Script order in `index.html`: `config.js` -> Supabase CDN 
 | `#/new` | new track with its first release |
 | `#/t/<trackId>` | track page, default release = newest stable, else newest dev |
 | `#/t/<trackId>/r/<releaseId>` | deep link to a release |
+| `#/u/<userId>` | driver page: that person's tracks and collections (their own page can create and edit collections) |
 
 Switching release replaces the URL (no history spam); changing the hash between releases of the same track updates in place without rebuilding the page (comment drafts survive).
 
@@ -29,6 +30,9 @@ Switching release replaces the URL (no history spam); changing the hash between 
 | `ratings` | one row per (track, user): `score` 1 to 5 (checkpoints 1-4, finish line = 5). Owners cannot rate their own track (RLS). |
 | `announcements` | title (1-80), body (<=1000), style (`info`/`success`/`warn`/`party`/`loud`, default `loud`), optional `expires_at` (ms). Everyone reads; only admins insert (as themselves) or delete. In the realtime publication. |
 | `profiles`, `admins` | display name; admin allow-list. |
+| `collections` | name (1-60), description (<=300), `is_public` (private by default), author. Only the owner edits; a private collection is visible only to its owner (and admins). |
+| `collection_tracks` | (collection, track) pairs with `added_at`. You may add only tracks you authored, to your own collections or to a public one (RLS). |
+| `collection_summaries` view | collections plus `track_count` and `is_public`, for driver pages. `security_invoker`. |
 | `track_summaries` view | one row per track for the homepage; never includes code. Also carries `difficulty`, `rating_avg`, `rating_count`. `security_invoker`. |
 
 `tracks.difficulty` is a nullable smallint 1-5 (Easy, Medium, Hard, Expert, Extreme), set by the creator; null = not set (older tracks).
@@ -43,6 +47,30 @@ Times are server-side epoch milliseconds. A trigger bumps `tracks.updated_at` on
 - Recency filter compares `updatedAt` with now (24 h / 7 d / 30 d). `updated_at` is bumped by new releases.
 - Ratings failing to load never breaks the track page; they just show as empty.
 
+## Driver pages and collections
+
+- `#/u/<id>` loads the display name (`api.profiles`) and the person's track summaries (`api.listUserTracks`), then their collections and membership (`api.listCollections`, `api.listCollectionMembers`). Tracks, releases and comments reuse the home-page card and track page.
+- Collections load independently of the tracks: if `supabase/update-collections.sql` has not been run yet, the page still shows the tracks and says collections could not load, rather than failing.
+- Collections are private by default. Tick **Public** in the create or edit form to list the collection on your page for everyone; a public collection accepts tracks from other signed-in drivers, each of which can only add and remove tracks they authored. The collection owner can always remove any track from it.
+- The create/edit/delete controls render only on your own page. Every write is also guarded by RLS: the membership insert policy requires the track to be yours and the collection to be yours or public, and the delete policy allows the collection owner, the track's author (on a public collection) or an admin.
+- Another driver's tracks inside a public collection are fetched by id with `api.listTracksByIds` (`track_summaries`, so no codes), and a signed-in visitor's own tracks come from `api.listUserTracks(me)`.
+- `authorSpan` links author names on cards, track pages and comments to `#/u/<id>`. On a card the link sits above the card-wide overlay link (`position: relative; z-index: 1` in `styles.css`).
+
+## View filters (hidden drivers, undated tracks)
+
+- Both filters are per-browser display preferences in `localStorage`, so they need no schema change and no account:
+  `pt-hidden-users` holds a JSON array of driver ids and `pt-hide-undated` is `'1'` when undated tracks are suppressed.
+- `isHidden(id)` and `datedOk(t)` (app.js) drive every list: `visibleTracks()` on the home page, the driver page's
+  `shownTracks()` and collection membership, and the collection add picker's membership check (which uses the raw
+  `U.members` rows so a hidden track is not offered twice). The track and driver pages still open when you navigate to
+  them directly; they show a notice with a **Show this driver again** button instead of blanking out.
+- `hideDriverButton` renders the **Hide driver** control on cards, track pages and driver pages (never for your own
+  content or for a driver already hidden). Any change calls `route()`, which re-renders the current view from state.
+- The home toolbar's **Hidden drivers (n)** panel lists hidden ids with their names (`fillNames`) and can restore one or
+  all of them. The undated checkbox resets with **Clear filters**.
+- A track is undated when `createdAt` is 0/missing (the track page shows `created unknown`). The database's normal
+  `created_at` default fills it in, so this only matters for imported or legacy rows.
+
 ## Popups and announcements
 
 - `popups.js` owns every popup (`window.Popups`; API and options in ANNOUNCING.md). It loads before app.js; app.js's `toast()` just calls `Popups.toast`, so the `#toast` element behaviour is unchanged.
@@ -56,6 +84,7 @@ Times are server-side epoch milliseconds. A trigger bumps `tracks.updated_at` on
 - The anon key is public. Safety comes from **Row Level Security**: everyone reads; signed-in users insert only as themselves; only the track owner can add releases or edit name/description (column-level `update (name, description)` grant); owner or admin deletes; comment authors or admins delete comments.
 - Ratings: everyone reads; insert only as yourself and never on your own track; update only your own `score`; delete your own (or admin).
 - Announcements: everyone reads; insert and delete require `is_admin()`; popups render text only.
+- Collections: a public collection is readable by everyone; a private one only by its owner (and admins), including its membership rows. Create only as yourself; only the owner edits name, description and `is_public`, or deletes it. Adding a track requires authoring it and the collection being yours or public (one RLS policy); the collection owner, that track's author on a public collection, or an admin can remove a row.
 - All user text is rendered with `textContent`; there is no `innerHTML` on user data (tested).
 - The list views never download codes; a release's code is fetched only when selected.
 - The repo contains no file-deletion code.
